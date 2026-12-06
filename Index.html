@@ -1,0 +1,2119 @@
+```html
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MedFlash - Chuyển Đổi Đề Thi Trắc Nghiệm Sang Flashcard</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- SheetJS (XLSX) cho xuất/nhập Excel & CSV chuẩn Unicode -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- Google Identity Services & GAPI (Google Drive API thực tế) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://apis.google.com/js/api.js" async defer></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Hiệu ứng lật thẻ 3D mượt mà */
+        .perspective-1000 {
+            perspective: 1200px;
+        }
+        .transform-style-3d {
+            transform-style: preserve-3d;
+            transition: transform 0.55s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        .backface-hidden {
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+        }
+        .rotate-y-180 {
+            transform: rotateY(180deg);
+        }
+        /* Thanh cuộn tinh tế */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* Ngăn chọn văn bản khi vuốt thẻ trên mobile */
+        .no-select {
+            user-select: none;
+            -webkit-user-select: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col antialiased">
+
+    <!-- HEADER / NAVIGATION -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
+            <!-- Logo -->
+            <div class="flex items-center gap-2.5 cursor-pointer" onclick="switchTab('input')">
+                <div class="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shadow-sm">
+                    <i class="fa-solid fa-layer-group text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-slate-900 text-base sm:text-lg leading-tight tracking-tight">MedFlash Pro</h1>
+                    <p class="text-[11px] text-slate-500 hidden sm:block">Chuyển đổi đề thi trắc nghiệm chính xác 100%</p>
+                </div>
+            </div>
+
+            <!-- Navigation Tabs -->
+            <nav class="flex items-center bg-slate-100 p-1 rounded-xl">
+                <button id="tab-btn-input" onclick="switchTab('input')" class="tab-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-600 shadow-sm flex items-center gap-1.5">
+                    <i class="fa-solid fa-file-import"></i>
+                    <span>Nhập Đề</span>
+                </button>
+                <button id="tab-btn-study" onclick="switchTab('study')" class="tab-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+                    <i class="fa-solid fa-graduation-cap"></i>
+                    <span>Học Thẻ</span>
+                    <span id="badge-card-count" class="bg-brand-100 text-brand-700 text-[11px] px-1.5 py-0.5 rounded-full font-bold">0</span>
+                </button>
+                <button id="tab-btn-library" onclick="switchTab('library')" class="tab-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+                    <i class="fa-solid fa-folder-open"></i>
+                    <span>Thư Viện</span>
+                </button>
+            </nav>
+
+            <!-- Google Drive Status Pill -->
+            <div class="flex items-center gap-2">
+                <button onclick="openDriveModal()" id="drive-header-btn" class="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium transition-all shadow-sm">
+                    <span id="drive-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                    <i class="fa-brands fa-google-drive text-slate-600 text-sm"></i>
+                    <span id="drive-status-text" class="hidden md:inline text-slate-700">Chưa kết nối Drive</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- NOTIFICATION TOAST CONTAINER -->
+    <div id="toast-container" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- MAIN CONTENT -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+
+        <!-- ========================================================= -->
+        <!-- TAB 1: NHẬP DỮ LIỆU & PHÂN TÍCH ĐỀ THI                    -->
+        <!-- ========================================================= -->
+        <section id="view-input" class="space-y-6">
+            <!-- Thanh thông tin bộ đề hiện tại -->
+            <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex-1">
+                    <label for="deck-title-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Tên bộ Flashcard</label>
+                    <input type="text" id="deck-title-input" placeholder="Ví dụ: Giải phẫu học - Hệ tim mạch (Chương 1)" value="Bộ đề trắc nghiệm mới" class="w-full text-base sm:text-lg font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all">
+                </div>
+                <div class="flex flex-wrap items-center gap-2 sm:self-end">
+                    <button onclick="loadSampleMedicalExam()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all flex items-center gap-1.5">
+                        <i class="fa-solid fa-wand-magic-sparkles text-brand-600"></i>
+                        <span>Nạp đề mẫu Y khoa</span>
+                    </button>
+                    <label class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all flex items-center gap-1.5 cursor-pointer">
+                        <i class="fa-solid fa-file-arrow-up text-emerald-600"></i>
+                        <span>Nhập file JSON/Excel</span>
+                        <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv" class="hidden" onchange="handleImportFile(event)">
+                    </label>
+                </div>
+            </div>
+
+            <!-- Hai ô nhập liệu lớn -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Ô 1: Dán đề thi trắc nghiệm -->
+                <div class="lg:col-span-8 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <label for="questions-input" class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                            <span class="w-6 h-6 rounded-lg bg-brand-100 text-brand-700 text-xs flex items-center justify-center font-bold">1</span>
+                            DÁN ĐỀ THI TRẮC NGHIỆM
+                        </label>
+                        <span id="raw-q-counter" class="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">Nhận diện: 0 câu</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-3">Giữ nguyên số thứ tự câu (VD: Câu 1., 1., Bài 1:) và các phương án A, B, C, D. Có thể kèm giải thích ngay dưới câu hỏi hoặc ở ô đáp án.</p>
+                    <textarea id="questions-input" rows="13" oninput="liveCountPreview()" placeholder="Dán nội dung đề thi trắc nghiệm tại đây...&#10;&#10;Ví dụ:&#10;Câu 1. Van hai lá nằm ở vị trí nào của tim?&#10;A. Giữa tâm nhĩ phải và tâm thất phải&#10;B. Giữa tâm nhĩ trái và tâm thất trái&#10;C. Giữa tâm thất trái và động mạch chủ&#10;D. Giữa tâm thất phải và động mạch phổi" class="w-full flex-1 p-3.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm leading-relaxed font-sans resize-y"></textarea>
+                </div>
+
+                <!-- Ô 2: Dán đáp án -->
+                <div class="lg:col-span-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <label for="answers-input" class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                            <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 text-xs flex items-center justify-center font-bold">2</span>
+                            DÁN ĐÁP ÁN
+                        </label>
+                        <span id="raw-a-counter" class="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">Nhận diện: 0 đáp án</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-3">Hỗ trợ nhiều định dạng: <code class="bg-slate-100 px-1 rounded">1.B</code>, <code class="bg-slate-100 px-1 rounded">Câu 1: B</code>, bảng đáp án hàng ngang/dọc, kèm giải thích (nếu có).</p>
+                    <textarea id="answers-input" rows="13" oninput="liveCountPreview()" placeholder="Dán bảng đáp án tại đây...&#10;&#10;Ví dụ:&#10;1. B - Giải thích: Van hai lá (van nhĩ thất trái) ngăn cách tâm nhĩ trái và tâm thất trái.&#10;2. A&#10;3. D" class="w-full flex-1 p-3.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm leading-relaxed font-mono resize-y"></textarea>
+                </div>
+            </div>
+
+            <!-- Các nút hành động chính -->
+            <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                    <button onclick="processAndCreateFlashcards()" class="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-brand-500/20 transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>TẠO FLASHCARD</span>
+                    </button>
+                    <button onclick="validateDataOnly()" class="flex-1 sm:flex-none px-5 py-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-sm transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-stethoscope"></i>
+                        <span>KIỂM TRA DỮ LIỆU</span>
+                    </button>
+                </div>
+                <button onclick="requestClearData()" class="w-full sm:w-auto px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-sm transition-all flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-trash-can"></i>
+                    <span>XÓA DỮ LIỆU</span>
+                </button>
+            </div>
+
+            <!-- Bảng báo cáo kiểm tra dữ liệu (Diagnostics Panel) -->
+            <div id="validation-report" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="px-5 py-3.5 bg-slate-800 text-white flex items-center justify-between">
+                    <h3 class="font-bold text-sm flex items-center gap-2">
+                        <i class="fa-solid fa-clipboard-check text-emerald-400"></i>
+                        BÁO CÁO KIỂM TRA TÍNH TOÀN VẸN DỮ LIỆU
+                    </h3>
+                    <button onclick="document.getElementById('validation-report').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <div id="validation-report-body" class="p-5 space-y-4 text-sm"></div>
+            </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TAB 2: GIAO DIỆN HỌC TẬP FLASHCARD                        -->
+        <!-- ========================================================= -->
+        <section id="view-study" class="hidden space-y-5">
+            <!-- Empty state nếu chưa có thẻ -->
+            <div id="study-empty-state" class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-4 shadow-sm">
+                <div class="w-16 h-16 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto text-2xl">
+                    <i class="fa-solid fa-clone"></i>
+                </div>
+                <h2 class="text-lg font-bold text-slate-800">Chưa có bộ Flashcard nào đang mở</h2>
+                <p class="text-sm text-slate-500 max-w-md mx-auto">Vui lòng dán đề thi và đáp án ở mục <strong>Nhập Đề</strong> hoặc mở một bộ đề đã lưu trong <strong>Thư Viện</strong>.</p>
+                <button onclick="switchTab('input')" class="px-5 py-2.5 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 transition-all">
+                    Quay lại Nhập Đề
+                </button>
+            </div>
+
+            <!-- Giao diện học chính -->
+            <div id="study-active-container" class="hidden space-y-5">
+                <!-- Top Bar: Tên bộ đề, Chế độ học, Xáo trộn, Lưu Drive -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span id="study-deck-badge" class="px-2.5 py-0.5 rounded-md bg-brand-50 text-brand-700 text-xs font-bold border border-brand-200">Tất cả câu hỏi</span>
+                            <span id="study-save-indicator" class="text-xs text-emerald-600 font-medium flex items-center gap-1">
+                                <i class="fa-solid fa-check-circle"></i> Đã lưu tự động
+                            </span>
+                        </div>
+                        <h2 id="study-deck-title" class="font-bold text-slate-900 text-base sm:text-lg mt-1">Tên bộ đề</h2>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="shuffleDeck()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all flex items-center gap-1.5" title="Xáo trộn thứ tự thẻ">
+                            <i class="fa-solid fa-shuffle text-brand-600"></i>
+                            <span>Xáo trộn</span>
+                        </button>
+                        <button id="btn-filter-missed" onclick="toggleStudyMissedOnly()" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition-all flex items-center gap-1.5">
+                            <i class="fa-solid fa-rotate-left"></i>
+                            <span>Ôn câu chưa nhớ (<span id="missed-count">0</span>)</span>
+                        </button>
+                        <button onclick="toggleListViewModal()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all flex items-center gap-1.5">
+                            <i class="fa-solid fa-list-check text-slate-600"></i>
+                            <span>Danh sách câu</span>
+                        </button>
+                        <button onclick="openSaveDriveActionModal()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shadow-sm">
+                            <i class="fa-brands fa-google-drive"></i>
+                            <span>Lưu Drive</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Thanh tiến độ -->
+                <div class="space-y-1.5">
+                    <div class="flex items-center justify-between text-xs font-semibold text-slate-600">
+                        <span id="progress-text">Câu 1 / 10</span>
+                        <div class="flex items-center gap-3">
+                            <span class="text-emerald-600"><i class="fa-solid fa-circle-check"></i> Đã nhớ: <strong id="stat-known">0</strong></span>
+                            <span class="text-amber-600"><i class="fa-solid fa-circle-exclamation"></i> Chưa nhớ: <strong id="stat-missed">0</strong></span>
+                        </div>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div id="progress-bar" class="h-full bg-brand-600 rounded-full transition-all duration-300" style="width: 10%"></div>
+                    </div>
+                </div>
+
+                <!-- VÙNG FLASHCARD CHÍNH (Hỗ trợ chạm để lật & vuốt trái/phải) -->
+                <div id="flashcard-touch-area" class="perspective-1000 w-full max-w-3xl mx-auto cursor-pointer no-select" onclick="flipCard()">
+                    <div id="flashcard-inner" class="relative w-full min-h-[360px] sm:min-h-[420px] transform-style-3d">
+                        
+                        <!-- MẶT TRƯỚC (FRONT): CÂU HỎI + PHƯƠNG ÁN A, B, C, D -->
+                        <div id="card-front" class="backface-hidden w-full min-h-[360px] sm:min-h-[420px] bg-white rounded-3xl border-2 border-slate-200 shadow-lg p-6 sm:p-8 flex flex-col justify-between">
+                            <div>
+                                <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 text-brand-700 text-xs font-bold">
+                                        <i class="fa-regular fa-circle-question"></i> MẶT TRƯỚC • CÂU HỎI
+                                    </span>
+                                    <span id="card-status-tag" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-500">Chưa đánh giá</span>
+                                </div>
+                                
+                                <!-- Nội dung câu hỏi gốc -->
+                                <div id="front-question-text" class="text-base sm:text-lg font-bold text-slate-900 leading-relaxed whitespace-pre-line mb-5">
+                                    Nội dung câu hỏi...
+                                </div>
+
+                                <!-- Danh sách phương án A, B, C, D -->
+                                <div id="front-options-list" class="space-y-2.5">
+                                    <!-- Render bằng JS -->
+                                </div>
+                            </div>
+
+                            <div class="pt-5 mt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+                                <span><i class="fa-solid fa-hand-pointer mr-1"></i> Chạm vào thẻ để xem đáp án</span>
+                                <span class="hidden sm:inline">Phím <kbd class="px-1.5 py-0.5 bg-slate-100 border rounded text-slate-600">Space</kbd> để lật</span>
+                            </div>
+                        </div>
+
+                        <!-- MẶT SAU (BACK): ĐÁP ÁN CHÍNH XÁC + GIẢI THÍCH GỐC (NẾU CÓ) -->
+                        <div id="card-back" class="backface-hidden rotate-y-180 absolute inset-0 w-full min-h-[360px] sm:min-h-[420px] bg-gradient-to-br from-emerald-50/90 via-white to-brand-50/60 rounded-3xl border-2 border-emerald-300 shadow-lg p-6 sm:p-8 flex flex-col justify-between overflow-y-auto">
+                            <div>
+                                <div class="flex items-center justify-between border-b border-emerald-200/70 pb-3 mb-4">
+                                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                        <i class="fa-solid fa-check-double"></i> MẶT SAU • ĐÁP ÁN CHÍNH XÁC
+                                    </span>
+                                    <span id="back-q-number" class="text-xs font-mono font-bold text-slate-500">Câu #1</span>
+                                </div>
+
+                                <!-- Hiển thị chữ cái và nội dung đáp án đúng -->
+                                <div id="back-answer-box" class="p-4 sm:p-5 rounded-2xl bg-emerald-600 text-white shadow-md mb-5">
+                                    <div class="text-xs uppercase tracking-wider text-emerald-100 font-semibold mb-1">Đáp án đúng</div>
+                                    <div id="back-answer-text" class="text-lg sm:text-xl font-bold leading-snug whitespace-pre-line">
+                                        B. Nội dung đáp án
+                                    </div>
+                                </div>
+
+                                <!-- Phần giải thích (Chỉ hiển thị khi dữ liệu đầu vào có giải thích) -->
+                                <div id="back-explanation-container" class="hidden p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                                    <div class="text-xs font-bold uppercase tracking-wider text-brand-700 mb-1.5 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-book-medical"></i> Giải thích từ tài liệu gốc:
+                                    </div>
+                                    <div id="back-explanation-text" class="text-sm text-slate-700 leading-relaxed whitespace-pre-line"></div>
+                                </div>
+                            </div>
+
+                            <div class="pt-4 mt-4 border-t border-slate-200/70 flex items-center justify-between text-xs text-slate-500">
+                                <span><i class="fa-solid fa-rotate mr-1"></i> Chạm để quay lại câu hỏi</span>
+                                <span>Vuốt trái/phải để chuyển câu</span>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- BỘ ĐIỀU KHIỂN ĐÁNH GIÁ & CHUYỂN THẺ -->
+                <div class="max-w-3xl mx-auto space-y-3">
+                    <!-- Đánh giá mức độ ghi nhớ -->
+                    <div class="grid grid-cols-2 gap-3">
+                        <button onclick="markCardStatus('missed')" class="py-3 px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 active:scale-[0.98] border border-amber-300 text-amber-900 font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm">
+                            <i class="fa-solid fa-xmark text-amber-600 text-base"></i>
+                            <span>Chưa nhớ / Làm sai</span>
+                        </button>
+                        <button onclick="markCardStatus('known')" class="py-3 px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 active:scale-[0.98] border border-emerald-300 text-emerald-900 font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm">
+                            <i class="fa-solid fa-check text-emerald-600 text-base"></i>
+                            <span>Đã nhớ chính xác</span>
+                        </button>
+                    </div>
+
+                    <!-- Nút điều hướng Trước / Lật / Sau -->
+                    <div class="flex items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-sm">
+                        <button onclick="prevCard()" id="btn-prev-card" class="flex-1 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-800 font-bold text-sm transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-arrow-left"></i>
+                            <span>Câu trước</span>
+                        </button>
+                        <button onclick="flipCard()" class="py-3 px-5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold text-sm transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-repeat"></i>
+                            <span>Lật thẻ</span>
+                        </button>
+                        <button onclick="nextCard()" id="btn-next-card" class="flex-1 py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm">
+                            <span>Câu tiếp</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TAB 3: THƯ VIỆN FLASHCARD & QUẢN LÝ GOOGLE DRIVE          -->
+        <!-- ========================================================= -->
+        <section id="view-library" class="hidden space-y-6">
+            <!-- Thanh công cụ Thư viện -->
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                            <i class="fa-solid fa-layer-group text-brand-600"></i>
+                            THƯ VIỆN FLASHCARD
+                        </h2>
+                        <p class="text-xs text-slate-500">Quản lý các bộ đề lưu trên thiết bị và đồng bộ trực tiếp với Google Drive của bạn.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="openDriveModal()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition-all flex items-center gap-2 shadow-sm">
+                            <i class="fa-brands fa-google-drive"></i>
+                            <span id="lib-drive-btn-label">Kết nối Google Drive</span>
+                        </button>
+                        <button onclick="refreshDriveLibrary()" id="btn-refresh-drive" class="hidden px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all flex items-center gap-1.5">
+                            <i class="fa-solid fa-arrows-rotate"></i>
+                            <span>Làm mới Drive</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Ô tìm kiếm theo tên bộ đề -->
+                <div class="relative">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+                    <input type="text" id="library-search-input" oninput="renderLibraryLists()" placeholder="Tìm kiếm bộ Flashcard theo tên..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm">
+                </div>
+            </div>
+
+            <!-- Danh sách trên Google Drive (Hiển thị trạng thái thực tế) -->
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h3 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                        <i class="fa-brands fa-google-drive text-emerald-600"></i>
+                        Bộ Flashcard trên Google Drive
+                    </h3>
+                    <span id="drive-folder-badge" class="text-xs text-slate-500">Chưa kết nối</span>
+                </div>
+                <div id="drive-decks-container" class="space-y-3">
+                    <!-- Render động theo trạng thái kết nối thực -->
+                </div>
+            </div>
+
+            <!-- Danh sách lưu trên thiết bị (Local Storage) -->
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h3 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                        <i class="fa-solid fa-hard-drive text-brand-600"></i>
+                        Bộ Flashcard lưu trên trình duyệt này
+                    </h3>
+                    <span id="local-deck-count" class="text-xs font-semibold text-slate-500">0 bộ đề</span>
+                </div>
+                <div id="local-decks-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Render động -->
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 1: XEM TOÀN BỘ DANH SÁCH CÂU HỎI & XUẤT FILE         -->
+    <!-- ========================================================= -->
+    <div id="modal-list-view" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h3 class="font-bold text-slate-900 text-base sm:text-lg">Danh Sách Toàn Bộ Câu Hỏi & Đáp Án</h3>
+                    <p id="modal-list-subtitle" class="text-xs text-slate-500">Tổng số: 0 câu</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="exportCurrentDeck('json')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-code"></i> JSON
+                    </button>
+                    <button onclick="exportCurrentDeck('xlsx')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-excel"></i> Excel
+                    </button>
+                    <button onclick="exportCurrentDeck('csv')" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-csv"></i> CSV
+                    </button>
+                    <button onclick="toggleListViewModal()" class="w-8 h-8 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-700 flex items-center justify-center ml-1">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="modal-list-body" class="p-6 overflow-y-auto space-y-4 flex-1">
+                <!-- Danh sách câu hỏi -->
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 2: KẾT NỐI & CẤU HÌNH GOOGLE DRIVE OAUTH 2.0        -->
+    <!-- ========================================================= -->
+    <div id="modal-drive-connect" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <h3 class="font-bold text-base flex items-center gap-2">
+                    <i class="fa-brands fa-google-drive text-emerald-400"></i>
+                    Kết Nối Google Drive (OAuth 2.0)
+                </h3>
+                <button onclick="closeDriveModal()" class="text-slate-400 hover:text-white">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-4 text-sm">
+                <!-- Cảnh báo minh bạch kỹ thuật -->
+                <div class="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs leading-relaxed space-y-1.5">
+                    <p class="font-bold flex items-center gap-1.5">
+                        <i class="fa-solid fa-shield-halved text-blue-600"></i>
+                        Cơ chế bảo mật OAuth 2.0 chuẩn Google:
+                    </p>
+                    <p>• Ứng dụng chỉ yêu cầu quyền <code class="bg-blue-100 px-1 rounded font-mono">drive.file</code> (chỉ truy cập thư mục và file do chính ứng dụng này tạo ra, không đọc file cá nhân khác của bạn).</p>
+                    <p>• Vì ứng dụng chạy dưới dạng tệp HTML độc lập (client-side), bạn cần nhập <strong>Google OAuth Client ID</strong> (loại Web Application, đã thêm origin hiện tại vào Authorized JavaScript Origins) để kích hoạt đăng nhập thật.</p>
+                </div>
+
+                <div>
+                    <label for="google-client-id-input" class="block text-xs font-bold text-slate-700 mb-1">Google OAuth 2.0 Client ID:</label>
+                    <input type="text" id="google-client-id-input" placeholder="1234567890-abcdefg.apps.googleusercontent.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    <p class="text-[11px] text-slate-500 mt-1">Origin hiện tại của trang: <code id="current-origin-display" class="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-slate-700"></code></p>
+                </div>
+
+                <div id="drive-connected-info" class="hidden p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between">
+                    <div>
+                        <div class="font-bold">Đã kết nối thành công!</div>
+                        <div id="drive-user-email" class="text-emerald-700 mt-0.5">Phiên làm việc OAuth 2.0 đang hoạt động</div>
+                    </div>
+                    <button onclick="disconnectGoogleDrive()" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold text-xs hover:bg-rose-700">
+                        Ngắt kết nối
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button onclick="closeDriveModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs">Đóng</button>
+                    <button onclick="initiateGoogleOAuth()" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm">
+                        <i class="fa-brands fa-google"></i>
+                        <span>KẾT NỐI GOOGLE DRIVE</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 3: LƯU BỘ FLASHCARD LÊN GOOGLE DRIVE                -->
+    <!-- ========================================================= -->
+    <div id="modal-save-drive" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 bg-emerald-700 text-white flex items-center justify-between">
+                <h3 class="font-bold text-base flex items-center gap-2">
+                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                    Lưu Bộ Flashcard Lên Google Drive
+                </h3>
+                <button onclick="document.getElementById('modal-save-drive').classList.add('hidden')" class="text-emerald-200 hover:text-white">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-4 text-sm">
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Tên tệp lưu trữ (JSON):</label>
+                    <input type="text" id="save-drive-filename" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-1">
+                    <div>• Số lượng câu hỏi: <strong id="save-drive-qcount">0</strong></div>
+                    <div>• Định dạng: <strong>JSON chuẩn</strong> (bảo toàn 100% câu hỏi, A/B/C/D, đáp án & giải thích).</div>
+                    <div id="save-drive-existing-note" class="text-brand-700 font-medium pt-1 hidden"></div>
+                </div>
+                <div class="flex flex-col gap-2 pt-2">
+                    <button id="btn-drive-update-existing" onclick="saveDeckToGoogleDrive(true)" class="hidden w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-rotate"></i>
+                        <span>CẬP NHẬT BỘ ĐÃ LƯU (Ghi đè phiên bản cũ)</span>
+                    </button>
+                    <button onclick="saveDeckToGoogleDrive(false)" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-file-circle-plus"></i>
+                        <span>LƯU THÀNH BỘ MỚI TRÊN DRIVE</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 4: HỘP THOẠI XÁC NHẬN TÙY CHỈNH (THAY THẾ CONFIRM)  -->
+    <!-- ========================================================= -->
+    <div id="modal-confirm" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+                </div>
+                <h3 id="confirm-title" class="font-bold text-slate-900 text-base">Xác nhận thao tác</h3>
+            </div>
+            <p id="confirm-message" class="text-sm text-slate-600 leading-relaxed">Bạn có chắc chắn muốn thực hiện thao tác này?</p>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button onclick="closeConfirmModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs">Hủy bỏ</button>
+                <button id="confirm-accept-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">Đồng ý</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 5: ĐỔI TÊN BỘ ĐỀ (THAY THẾ PROMPT)                  -->
+    <!-- ========================================================= -->
+    <div id="modal-rename" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+            <h3 class="font-bold text-slate-900 text-base">Đổi tên bộ Flashcard</h3>
+            <input type="text" id="rename-input" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500">
+            <div class="flex items-center justify-end gap-2">
+                <button onclick="document.getElementById('modal-rename').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs">Hủy</button>
+                <button id="rename-save-btn" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs">Lưu tên mới</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* ==========================================================================
+           1. QUẢN LÝ TRẠNG THÁI ỨNG DỤNG (STATE MANAGEMENT)
+           ========================================================================== */
+        const STORAGE_KEY_DECKS = 'medflash_saved_decks_v1';
+        const STORAGE_KEY_ACTIVE = 'medflash_active_session_v1';
+        const STORAGE_KEY_CLIENT_ID = 'medflash_google_client_id';
+
+        let appState = {
+            currentDeck: null,       // { id, title, cards: [], createdAt, updatedAt, driveFileId }
+            studyQueue: [],          // Mảng index của cards đang học
+            currentIndex: 0,         // Vị trí thẻ hiện tại trong studyQueue
+            isFlipped: false,        // Trạng thái lật thẻ
+            studyMissedOnly: false,  // Chế độ chỉ ôn câu chưa nhớ
+            savedDecks: [],          // Danh sách bộ đề lưu ở LocalStorage
+            drive: {
+                isConnected: false,
+                accessToken: null,
+                tokenClient: null,
+                folderId: null,
+                files: []            // Danh sách file JSON lấy thực tế từ Drive API
+            }
+        };
+
+        /* ==========================================================================
+           2. BỘ PHÂN TÍCH ĐỀ THI & ĐÁP ÁN CHÍNH XÁC 100% (STRICT PARSER)
+           Nguyên tắc: Không cắt xén, không tự suy diễn, giữ nguyên thuật ngữ & số câu.
+           ========================================================================== */
+        function parseQuestionsText(rawText) {
+            if (!rawText || !rawText.trim()) return [];
+            const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+            const questions = [];
+            let currentQ = null;
+            let currentOptionKey = null;
+            let inExplanation = false;
+
+            // Nhận diện dòng bắt đầu câu hỏi: "Câu 1.", "Câu 1:", "1.", "1)", "Bài 1:", "Question 1."
+            const qStartRegex = /^(?:Câu|Bài|Question|Câu hỏi)?\s*(\d+)\s*[\.\:\)\-]\s*(.*)$/i;
+            // Nhận diện phương án lựa chọn: "A.", "A)", "a.", "A:" (hỗ trợ cả nhiều phương án trên 1 dòng)
+            const optStartRegex = /^([A-Ha-h])\s*[\.\)\:]\s*(.*)$/;
+            // Nhận diện phần giải thích đi kèm trong câu hỏi
+            const expStartRegex = /^(?:Giải thích|Hướng dẫn|Lời giải|Note|Ghi chú)\s*[\.\:\-]\s*(.*)$/i;
+
+            for (let i = 0; i < lines.length; i++) {
+                const rawLine = lines[i];
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+
+                const qMatch = trimmed.match(qStartRegex);
+                // Kiểm tra để tránh nhầm số ở đầu dòng bình thường với câu hỏi mới nếu chưa có chữ "Câu" và số quá lớn bất thường
+                if (qMatch && ( /^(?:Câu|Bài|Question|Câu hỏi)/i.test(trimmed) || !currentQ || parseInt(qMatch[1], 10) === currentQ.number + 1 || parseInt(qMatch[1], 10) > 0 )) {
+                    // Nếu dòng bắt đầu bằng số nhưng đang nằm giữa phần giải thích thì không tách câu
+                    if (!inExplanation || /^(?:Câu|Bài|Question|Câu hỏi)/i.test(trimmed)) {
+                        if (currentQ) {
+                            questions.push(finalizeQuestionObject(currentQ));
+                        }
+                        currentQ = {
+                            number: parseInt(qMatch[1], 10),
+                            rawHeader: trimmed,
+                            questionLines: [trimmed],
+                            options: {}, // { A: "...", B: "..." }
+                            inlineAnswer: null,
+                            explanationLines: []
+                        };
+                        currentOptionKey = null;
+                        inExplanation = false;
+                        continue;
+                    }
+                }
+
+                if (!currentQ) continue;
+
+                // Kiểm tra giải thích nội tuyến
+                const expMatch = trimmed.match(expStartRegex);
+                if (expMatch) {
+                    inExplanation = true;
+                    currentOptionKey = null;
+                    if (expMatch[1]) currentQ.explanationLines.push(expMatch[1]);
+                    continue;
+                }
+
+                if (inExplanation) {
+                    currentQ.explanationLines.push(rawLine);
+                    continue;
+                }
+
+                // Kiểm tra dòng chứa nhiều phương án trên cùng một hàng (VD: "A. Tim   B. Phổi   C. Gan   D. Thận")
+                const inlineMultiOpts = splitInlineOptions(trimmed);
+                if (inlineMultiOpts && Object.keys(inlineMultiOpts).length >= 2) {
+                    for (const [k, v] of Object.entries(inlineMultiOpts)) {
+                        currentQ.options[k] = v;
+                        currentOptionKey = k;
+                    }
+                    continue;
+                }
+
+                // Kiểm tra một phương án đơn lẻ ở đầu dòng
+                const optMatch = trimmed.match(optStartRegex);
+                if (optMatch) {
+                    const letter = optMatch[1].toUpperCase();
+                    currentOptionKey = letter;
+                    currentQ.options[letter] = optMatch[2] || '';
+                    continue;
+                }
+
+                // Nếu đang đọc dở phương án lựa chọn thì nối tiếp dòng đó
+                if (currentOptionKey) {
+                    currentQ.options[currentOptionKey] += '\n' + rawLine;
+                } else {
+                    // Nối tiếp nội dung câu hỏi nhiều dòng
+                    currentQ.questionLines.push(rawLine);
+                }
+            }
+
+            if (currentQ) {
+                questions.push(finalizeQuestionObject(currentQ));
+            }
+            return questions;
+        }
+
+        function splitInlineOptions(line) {
+            // Tách các phương án nằm ngang trên 1 dòng như: A. abc   B. def   C. ghi   D. jkl
+            const regex = /(?:^|\s{2,}|\t)([A-Ha-h])[\.\)\:]\s+([^\t]+?)(?=(?:\s{2,}|\t)[A-Ha-h][\.\)\:]\s+|$)/g;
+            let match;
+            const found = {};
+            let count = 0;
+            while ((match = regex.exec(line)) !== null) {
+                found[match[1].toUpperCase()] = match[2].trim();
+                count++;
+            }
+            return count >= 2 ? found : null;
+        }
+
+        function finalizeQuestionObject(qObj) {
+            // Giữ nguyên toàn bộ câu hỏi gốc và danh sách phương án
+            const cleanOptions = {};
+            for (const [key, val] of Object.entries(qObj.options)) {
+                cleanOptions[key] = val.trim();
+            }
+            return {
+                number: qObj.number,
+                questionText: qObj.questionLines.join('\n').trim(),
+                options: cleanOptions,
+                explanation: qObj.explanationLines.join('\n').trim()
+            };
+        }
+
+        function parseAnswersText(rawText) {
+            if (!rawText || !rawText.trim()) return {};
+            const answersMap = {}; // { 1: { letter: 'B', rawText: '...', explanation: '...' } }
+            const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+            let lastNum = null;
+
+            for (let i = 0; i < lines.length; i++) {
+                const trimmed = lines[i].trim();
+                if (!trimmed) continue;
+
+                // Trường hợp nhiều cặp đáp án trên 1 dòng: "1.A  2.B  3.C  4.D" hoặc "1-A, 2-C"
+                const multiPairs = [...trimmed.matchAll(/(?:Câu\s*)?(\d+)\s*[\.\:\-\)\s]\s*([A-Ha-h])(?=$|[\s,;|\.\-])/gi)];
+                if (multiPairs.length >= 2) {
+                    for (const m of multiPairs) {
+                        const num = parseInt(m[1], 10);
+                        const letter = m[2].toUpperCase();
+                        answersMap[num] = {
+                            number: num,
+                            letter: letter,
+                            explanation: ''
+                        };
+                        lastNum = num;
+                    }
+                    continue;
+                }
+
+                // Trường hợp 1 đáp án trên 1 dòng kèm giải thích: "1. B - Giải thích..." hoặc "Câu 1: B (Do...)"
+                const singleMatch = trimmed.match(/^(?:Câu|Bài|Question)?\s*(\d+)\s*[\.\:\-\)]\s*([A-Ha-h])(?:\b|[\.\:\-\)\s])(.*)$/i);
+                if (singleMatch) {
+                    const num = parseInt(singleMatch[1], 10);
+                    const letter = singleMatch[2].toUpperCase();
+                    let extra = (singleMatch[3] || '').trim();
+                    // Làm sạch dấu gạch ngang hoặc chữ "Giải thích:" ở đầu phần phụ chú nếu có
+                    extra = extra.replace(/^[\-\:\.\)]\s*/, '').replace(/^(?:Giải thích|Lời giải|Note)\s*[\:\-\.]\s*/i, '').trim();
+
+                    answersMap[num] = {
+                        number: num,
+                        letter: letter,
+                        explanation: extra
+                    };
+                    lastNum = num;
+                    continue;
+                }
+
+                // Nếu dòng tiếp theo là giải thích bổ sung cho câu vừa parse
+                if (lastNum !== null && answersMap[lastNum]) {
+                    const cleanLine = trimmed.replace(/^(?:Giải thích|Lời giải|Note)\s*[\:\-\.]\s*/i, '').trim();
+                    answersMap[lastNum].explanation = answersMap[lastNum].explanation
+                        ? answersMap[lastNum].explanation + '\n' + cleanLine
+                        : cleanLine;
+                }
+            }
+            return answersMap;
+        }
+
+        function liveCountPreview() {
+            const qs = parseQuestionsText(document.getElementById('questions-input').value);
+            const ans = parseAnswersText(document.getElementById('answers-input').value);
+            document.getElementById('raw-q-counter').textContent = `Nhận diện: ${qs.length} câu`;
+            document.getElementById('raw-a-counter').textContent = `Nhận diện: ${Object.keys(ans).length} đáp án`;
+        }
+
+        /* ==========================================================================
+           3. KIỂM TRA DỮ LIỆU & TẠO FLASHCARD (KHÔNG SUY DIỄN, BÁO LỖI RÕ RÀNG)
+           ========================================================================== */
+        function analyzeAndMergeData() {
+            const qRaw = document.getElementById('questions-input').value;
+            const aRaw = document.getElementById('answers-input').value;
+
+            const parsedQuestions = parseQuestionsText(qRaw);
+            const parsedAnswers = parseAnswersText(aRaw);
+
+            const diagnostics = {
+                totalQuestions: parsedQuestions.length,
+                totalAnswers: Object.keys(parsedAnswers).length,
+                duplicateNumbers: [],
+                missingAnswers: [],
+                invalidOptionLetters: [],
+                orphanAnswers: []
+            };
+
+            const seenNumbers = new Set();
+            const mergedCards = [];
+
+            for (const q of parsedQuestions) {
+                if (seenNumbers.has(q.number)) {
+                    diagnostics.duplicateNumbers.push(q.number);
+                }
+                seenNumbers.add(q.number);
+
+                const ansObj = parsedAnswers[q.number];
+                let correctLetter = '';
+                let correctContent = '';
+                let combinedExplanation = q.explanation || '';
+
+                if (!ansObj || !ansObj.letter) {
+                    diagnostics.missingAnswers.push(q.number);
+                } else {
+                    correctLetter = ansObj.letter;
+                    if (q.options && q.options[correctLetter]) {
+                        correctContent = q.options[correctLetter];
+                    } else if (Object.keys(q.options).length > 0) {
+                        // Đáp án là chữ cái (VD: E) không nằm trong các phương án A,B,C,D của câu hỏi
+                        diagnostics.invalidOptionLetters.push({ number: q.number, letter: correctLetter });
+                        correctContent = '(Không tìm thấy nội dung phương án tương ứng trong câu hỏi)';
+                    }
+
+                    if (ansObj.explanation) {
+                        combinedExplanation = combinedExplanation
+                            ? combinedExplanation + '\n' + ansObj.explanation
+                            : ansObj.explanation;
+                    }
+                }
+
+                mergedCards.push({
+                    id: `q_${q.number}_${Math.random().toString(36).substring(2, 7)}`,
+                    number: q.number,
+                    questionText: q.questionText,
+                    options: q.options,
+                    correctLetter: correctLetter,
+                    correctContent: correctContent,
+                    explanation: combinedExplanation,
+                    status: 'unseen' // 'unseen' | 'known' | 'missed'
+                });
+            }
+
+            // Kiểm tra đáp án thừa không có câu hỏi tương ứng
+            for (const ansNumStr of Object.keys(parsedAnswers)) {
+                const ansNum = parseInt(ansNumStr, 10);
+                if (!seenNumbers.has(ansNum)) {
+                    diagnostics.orphanAnswers.push(ansNum);
+                }
+            }
+
+            return { mergedCards, diagnostics };
+        }
+
+        function renderDiagnosticsReport(diagnostics) {
+            const reportBox = document.getElementById('validation-report');
+            const body = document.getElementById('validation-report-body');
+            reportBox.classList.remove('hidden');
+
+            const hasIssues = diagnostics.duplicateNumbers.length > 0 ||
+                              diagnostics.missingAnswers.length > 0 ||
+                              diagnostics.invalidOptionLetters.length > 0 ||
+                              diagnostics.orphanAnswers.length > 0;
+
+            let html = `
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div class="text-xs text-slate-500">Tổng số câu hỏi</div>
+                        <div class="text-xl font-extrabold text-slate-900">${diagnostics.totalQuestions}</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div class="text-xs text-slate-500">Tổng đáp án khớp</div>
+                        <div class="text-xl font-extrabold text-emerald-600">${diagnostics.totalQuestions - diagnostics.missingAnswers.length}</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div class="text-xs text-slate-500">Câu thiếu đáp án</div>
+                        <div class="text-xl font-extrabold ${diagnostics.missingAnswers.length ? 'text-rose-600' : 'text-slate-800'}">${diagnostics.missingAnswers.length}</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div class="text-xs text-slate-500">Câu trùng số thứ tự</div>
+                        <div class="text-xl font-extrabold ${diagnostics.duplicateNumbers.length ? 'text-amber-600' : 'text-slate-800'}">${diagnostics.duplicateNumbers.length}</div>
+                    </div>
+                </div>
+            `;
+
+            if (!hasIssues && diagnostics.totalQuestions > 0) {
+                html += `
+                    <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-2.5 font-medium">
+                        <i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>
+                        <span>Dữ liệu hoàn hảo! Tất cả ${diagnostics.totalQuestions} câu hỏi đều khớp đáp án và phương án lựa chọn.</span>
+                    </div>
+                `;
+            } else {
+                html += `<div class="space-y-2">`;
+                if (diagnostics.missingAnswers.length > 0) {
+                    html += `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+                        <strong><i class="fa-solid fa-circle-exclamation mr-1"></i> Thiếu đáp án ở các câu:</strong> Câu ${diagnostics.missingAnswers.join(', Câu ')} (Hệ thống giữ nguyên trạng thái chưa có đáp án, tuyệt đối không tự suy đoán).
+                    </div>`;
+                }
+                if (diagnostics.duplicateNumbers.length > 0) {
+                    html += `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                        <strong><i class="fa-solid fa-copy mr-1"></i> Phát hiện trùng số thứ tự câu:</strong> Câu ${[...new Set(diagnostics.duplicateNumbers)].join(', Câu ')}.
+                    </div>`;
+                }
+                if (diagnostics.invalidOptionLetters.length > 0) {
+                    const listStr = diagnostics.invalidOptionLetters.map(x => `Câu ${x.number} (đáp án ${x.letter})`).join(', ');
+                    html += `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                        <strong><i class="fa-solid fa-triangle-exclamation mr-1"></i> Chữ cái đáp án không khớp phương án:</strong> ${listStr}.
+                    </div>`;
+                }
+                if (diagnostics.orphanAnswers.length > 0) {
+                    html += `<div class="p-3 rounded-xl bg-slate-100 border border-slate-300 text-slate-700 text-xs">
+                        <strong><i class="fa-solid fa-info-circle mr-1"></i> Đáp án dư thừa không có câu hỏi tương ứng:</strong> Số ${diagnostics.orphanAnswers.join(', ')}.
+                    </div>`;
+                }
+                html += `</div>`;
+            }
+
+            body.innerHTML = html;
+        }
+
+        function validateDataOnly() {
+            const { diagnostics } = analyzeAndMergeData();
+            if (diagnostics.totalQuestions === 0) {
+                showToast('Vui lòng dán nội dung đề thi vào Ô 1 trước khi kiểm tra.', 'warning');
+                return;
+            }
+            renderDiagnosticsReport(diagnostics);
+            showToast('Đã hoàn tất kiểm tra tính toàn vẹn dữ liệu.', 'info');
+        }
+
+        function processAndCreateFlashcards() {
+            const title = document.getElementById('deck-title-input').value.trim() || 'Bộ Flashcard Trắc Nghiệm';
+            const { mergedCards, diagnostics } = analyzeAndMergeData();
+
+            if (mergedCards.length === 0) {
+                showToast('Không tìm thấy câu hỏi nào. Hãy kiểm tra lại định dạng đề thi ở Ô 1.', 'error');
+                return;
+            }
+
+            renderDiagnosticsReport(diagnostics);
+
+            const now = new Date().toISOString();
+            const newDeck = {
+                id: 'deck_' + Date.now(),
+                title: title,
+                cards: mergedCards,
+                totalCount: mergedCards.length,
+                createdAt: now,
+                updatedAt: now,
+                driveFileId: null
+            };
+
+            appState.currentDeck = newDeck;
+            appState.studyMissedOnly = false;
+            appState.studyQueue = mergedCards.map((_, idx) => idx);
+            appState.currentIndex = 0;
+            appState.isFlipped = false;
+
+            // Tự động lưu vào Local Storage
+            saveDeckToLocalStorage(newDeck);
+            updateGlobalBadges();
+            renderStudyView();
+            switchTab('study');
+
+            if (diagnostics.missingAnswers.length > 0 || diagnostics.duplicateNumbers.length > 0) {
+                showToast(`Đã tạo ${mergedCards.length} Flashcard (Lưu ý có ${diagnostics.missingAnswers.length} câu thiếu đáp án).`, 'warning');
+            } else {
+                showToast(`Tạo thành công ${mergedCards.length} Flashcard!`, 'success');
+            }
+        }
+
+        function requestClearData() {
+            openConfirmModal(
+                'Xóa dữ liệu nhập liệu',
+                'Bạn có chắc chắn muốn xóa toàn bộ nội dung trong hai ô Đề thi và Đáp án không?',
+                () => {
+                    document.getElementById('questions-input').value = '';
+                    document.getElementById('answers-input').value = '';
+                    document.getElementById('validation-report').classList.add('hidden');
+                    liveCountPreview();
+                    showToast('Đã xóa sạch dữ liệu trên biểu mẫu.', 'info');
+                }
+            );
+        }
+
+        /* ==========================================================================
+           4. TRẢI NGHIỆM HỌC TẬP FLASHCARD (FLIP, SWIPE, SHUFFLE, PROGRESS)
+           ========================================================================== */
+        function renderStudyView() {
+            const deck = appState.currentDeck;
+            const emptyState = document.getElementById('study-empty-state');
+            const activeContainer = document.getElementById('study-active-container');
+
+            if (!deck || !deck.cards || deck.cards.length === 0) {
+                emptyState.classList.remove('hidden');
+                activeContainer.classList.add('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            activeContainer.classList.remove('hidden');
+
+            document.getElementById('study-deck-title').textContent = deck.title;
+
+            // Cập nhật thống kê Đã nhớ / Chưa nhớ
+            const knownCount = deck.cards.filter(c => c.status === 'known').length;
+            const missedCount = deck.cards.filter(c => c.status === 'missed').length;
+            document.getElementById('stat-known').textContent = knownCount;
+            document.getElementById('stat-missed').textContent = missedCount;
+            document.getElementById('missed-count').textContent = missedCount;
+
+            // Cập nhật Badge chế độ học
+            const modeBadge = document.getElementById('study-deck-badge');
+            const btnFilterMissed = document.getElementById('btn-filter-missed');
+            if (appState.studyMissedOnly) {
+                modeBadge.textContent = `Đang ôn câu chưa nhớ (${appState.studyQueue.length} câu)`;
+                modeBadge.className = 'px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-bold border border-amber-300';
+                btnFilterMissed.classList.add('ring-2', 'ring-amber-400');
+            } else {
+                modeBadge.textContent = `Tất cả câu hỏi (${deck.cards.length} câu)`;
+                modeBadge.className = 'px-2.5 py-0.5 rounded-md bg-brand-50 text-brand-700 text-xs font-bold border border-brand-200';
+                btnFilterMissed.classList.remove('ring-2', 'ring-amber-400');
+            }
+
+            // Đảm bảo currentIndex hợp lệ
+            if (appState.studyQueue.length === 0) {
+                appState.studyMissedOnly = false;
+                appState.studyQueue = deck.cards.map((_, idx) => idx);
+            }
+            if (appState.currentIndex >= appState.studyQueue.length) {
+                appState.currentIndex = appState.studyQueue.length - 1;
+            }
+            if (appState.currentIndex < 0) appState.currentIndex = 0;
+
+            const realCardIndex = appState.studyQueue[appState.currentIndex];
+            const card = deck.cards[realCardIndex];
+
+            // Tiến độ & Thanh tiến trình
+            const totalInQueue = appState.studyQueue.length;
+            const currentPos = appState.currentIndex + 1;
+            document.getElementById('progress-text').textContent = `Câu ${currentPos}/${totalInQueue} (Mã gốc: Câu ${card.number})`;
+            const pct = Math.round((currentPos / totalInQueue) * 100);
+            document.getElementById('progress-bar').style.width = `${pct}%`;
+
+            // Trạng thái lật thẻ
+            const innerEl = document.getElementById('flashcard-inner');
+            if (appState.isFlipped) {
+                innerEl.classList.add('rotate-y-180');
+            } else {
+                innerEl.classList.remove('rotate-y-180');
+            }
+
+            // MẶT TRƯỚC: Câu hỏi + Các phương án A, B, C, D
+            document.getElementById('front-question-text').textContent = card.questionText;
+
+            const statusTag = document.getElementById('card-status-tag');
+            if (card.status === 'known') {
+                statusTag.textContent = 'Đã nhớ';
+                statusTag.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700';
+            } else if (card.status === 'missed') {
+                statusTag.textContent = 'Cần ôn lại';
+                statusTag.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800';
+            } else {
+                statusTag.textContent = 'Chưa đánh giá';
+                statusTag.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-500';
+            }
+
+            const optionsListEl = document.getElementById('front-options-list');
+            optionsListEl.innerHTML = '';
+            const optionKeys = Object.keys(card.options || {});
+            if (optionKeys.length > 0) {
+                optionKeys.forEach(letter => {
+                    const optDiv = document.createElement('div');
+                    optDiv.className = 'p-3 sm:p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 text-sm sm:text-base text-slate-800 flex items-start gap-3';
+                    optDiv.innerHTML = `
+                        <span class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 shadow-sm">${letter}</span>
+                        <span class="leading-relaxed whitespace-pre-line">${escapeHtml(card.options[letter])}</span>
+                    `;
+                    optionsListEl.appendChild(optDiv);
+                });
+            }
+
+            // MẶT SAU: Đáp án chính xác + Giải thích (nếu có trong đầu vào)
+            document.getElementById('back-q-number').textContent = `Câu ${card.number}`;
+            const backAnswerBox = document.getElementById('back-answer-box');
+            const backAnswerText = document.getElementById('back-answer-text');
+
+            if (card.correctLetter) {
+                backAnswerBox.className = 'p-4 sm:p-5 rounded-2xl bg-emerald-600 text-white shadow-md mb-5';
+                backAnswerText.textContent = card.correctContent
+                    ? `${card.correctLetter}. ${card.correctContent}`
+                    : `Đáp án: ${card.correctLetter}`;
+            } else {
+                backAnswerBox.className = 'p-4 sm:p-5 rounded-2xl bg-rose-600 text-white shadow-md mb-5';
+                backAnswerText.textContent = '⚠️ Câu hỏi này chưa có đáp án trong dữ liệu đầu vào.';
+            }
+
+            const expContainer = document.getElementById('back-explanation-container');
+            const expText = document.getElementById('back-explanation-text');
+            if (card.explanation && card.explanation.trim().length > 0) {
+                expContainer.classList.remove('hidden');
+                expText.textContent = card.explanation;
+            } else {
+                expContainer.classList.add('hidden');
+                expText.textContent = '';
+            }
+
+            // Trạng thái nút Trước/Sau
+            document.getElementById('btn-prev-card').disabled = (appState.currentIndex === 0);
+            document.getElementById('btn-next-card').disabled = (appState.currentIndex === totalInQueue - 1);
+        }
+
+        function flipCard() {
+            if (!appState.currentDeck) return;
+            appState.isFlipped = !appState.isFlipped;
+            const innerEl = document.getElementById('flashcard-inner');
+            if (appState.isFlipped) {
+                innerEl.classList.add('rotate-y-180');
+            } else {
+                innerEl.classList.remove('rotate-y-180');
+            }
+        }
+
+        function nextCard() {
+            if (!appState.currentDeck) return;
+            if (appState.currentIndex < appState.studyQueue.length - 1) {
+                appState.currentIndex++;
+                appState.isFlipped = false;
+                renderStudyView();
+            } else {
+                showToast('Bạn đã xem đến câu cuối cùng của danh sách!', 'info');
+            }
+        }
+
+        function prevCard() {
+            if (!appState.currentDeck) return;
+            if (appState.currentIndex > 0) {
+                appState.currentIndex--;
+                appState.isFlipped = false;
+                renderStudyView();
+            }
+        }
+
+        function markCardStatus(status) {
+            if (!appState.currentDeck) return;
+            const realIdx = appState.studyQueue[appState.currentIndex];
+            appState.currentDeck.cards[realIdx].status = status;
+            appState.currentDeck.updatedAt = new Date().toISOString();
+
+            saveDeckToLocalStorage(appState.currentDeck);
+
+            // Tự động chuyển sang câu tiếp theo sau khi đánh giá
+            if (appState.currentIndex < appState.studyQueue.length - 1) {
+                appState.currentIndex++;
+                appState.isFlipped = false;
+            } else {
+                appState.isFlipped = false;
+                showToast('Đã hoàn thành lượt ôn tập hiện tại!', 'success');
+            }
+            renderStudyView();
+        }
+
+        function shuffleDeck() {
+            if (!appState.currentDeck) return;
+            // Thuật toán Fisher-Yates
+            for (let i = appState.studyQueue.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [appState.studyQueue[i], appState.studyQueue[j]] = [appState.studyQueue[j], appState.studyQueue[i]];
+            }
+            appState.currentIndex = 0;
+            appState.isFlipped = false;
+            renderStudyView();
+            showToast('Đã xáo trộn ngẫu nhiên thứ tự thẻ!', 'info');
+        }
+
+        function toggleStudyMissedOnly() {
+            if (!appState.currentDeck) return;
+            if (!appState.studyMissedOnly) {
+                const missedIndices = appState.currentDeck.cards
+                    .map((c, idx) => c.status === 'missed' ? idx : -1)
+                    .filter(idx => idx !== -1);
+
+                if (missedIndices.length === 0) {
+                    showToast('Hiện chưa có câu nào được đánh dấu "Chưa nhớ / Làm sai".', 'info');
+                    return;
+                }
+                appState.studyMissedOnly = true;
+                appState.studyQueue = missedIndices;
+                appState.currentIndex = 0;
+                appState.isFlipped = false;
+                showToast(`Đang lọc ${missedIndices.length} câu chưa nhớ để ôn tập lại.`, 'warning');
+            } else {
+                appState.studyMissedOnly = false;
+                appState.studyQueue = appState.currentDeck.cards.map((_, idx) => idx);
+                appState.currentIndex = 0;
+                appState.isFlipped = false;
+                showToast('Đã quay lại toàn bộ danh sách câu hỏi.', 'info');
+            }
+            renderStudyView();
+        }
+
+        /* Hỗ trợ vuốt cảm ứng (Touch Swipe) trên điện thoại */
+        let touchStartX = 0;
+        let touchStartY = 0;
+        const touchArea = document.getElementById('flashcard-touch-area');
+        touchArea.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+        }, { passive: true });
+
+        touchArea.addEventListener('touchend', (e) => {
+            const diffX = e.changedTouches[0].screenX - touchStartX;
+            const diffY = e.changedTouches[0].screenY - touchStartY;
+            if (Math.abs(diffX) > 55 && Math.abs(diffX) > Math.abs(diffY) * 1.3) {
+                if (diffX < 0) {
+                    nextCard();
+                } else {
+                    prevCard();
+                }
+            }
+        }, { passive: true });
+
+        /* Hỗ trợ phím tắt bàn phím */
+        document.addEventListener('keydown', (e) => {
+            const studyView = document.getElementById('view-study');
+            if (studyView.classList.contains('hidden')) return;
+            if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+            if (e.code === 'Space') {
+                e.preventDefault();
+                flipCard();
+            } else if (e.code === 'ArrowRight') {
+                nextCard();
+            } else if (e.code === 'ArrowLeft') {
+                prevCard();
+            }
+        });
+
+        /* ==========================================================================
+           5. XEM DANH SÁCH TOÀN BỘ CÂU HỎI & XUẤT / NHẬP FILE (JSON, XLSX, CSV)
+           ========================================================================== */
+        function toggleListViewModal() {
+            const modal = document.getElementById('modal-list-view');
+            if (!modal.classList.contains('hidden')) {
+                modal.classList.add('hidden');
+                return;
+            }
+            if (!appState.currentDeck) return;
+
+            const deck = appState.currentDeck;
+            document.getElementById('modal-list-subtitle').textContent = `${deck.title} • Tổng số: ${deck.cards.length} câu`;
+            const body = document.getElementById('modal-list-body');
+            body.innerHTML = '';
+
+            deck.cards.forEach((card, idx) => {
+                const item = document.createElement('div');
+                item.className = 'p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2';
+
+                let optsHtml = '';
+                for (const [k, v] of Object.entries(card.options || {})) {
+                    const isCorrect = (k === card.correctLetter);
+                    optsHtml += `<div class="text-xs sm:text-sm ${isCorrect ? 'font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200' : 'text-slate-600 px-2.5 py-0.5'}">
+                        ${k}. ${escapeHtml(v)} ${isCorrect ? '✓' : ''}
+                    </div>`;
+                }
+
+                item.innerHTML = `
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="font-bold text-slate-900 text-sm whitespace-pre-line">${escapeHtml(card.questionText)}</div>
+                        <button onclick="jumpToCard(${idx})" class="shrink-0 px-2.5 py-1 rounded-lg bg-brand-100 text-brand-700 hover:bg-brand-200 text-xs font-bold">
+                            Học câu này
+                        </button>
+                    </div>
+                    <div class="space-y-1 pt-1">${optsHtml}</div>
+                    <div class="text-xs font-semibold text-emerald-700 pt-1">
+                        Đáp án: ${card.correctLetter ? `${card.correctLetter}${card.correctContent ? ' - ' + escapeHtml(card.correctContent) : ''}` : '<span class="text-rose-600">Chưa có đáp án</span>'}
+                    </div>
+                    ${card.explanation ? `<div class="text-xs text-slate-600 bg-white p-2.5 rounded-xl border border-slate-200"><strong>Giải thích:</strong> ${escapeHtml(card.explanation)}</div>` : ''}
+                `;
+                body.appendChild(item);
+            });
+
+            modal.classList.remove('hidden');
+        }
+
+        function jumpToCard(realCardIndex) {
+            appState.studyMissedOnly = false;
+            appState.studyQueue = appState.currentDeck.cards.map((_, idx) => idx);
+            appState.currentIndex = realCardIndex;
+            appState.isFlipped = false;
+            document.getElementById('modal-list-view').classList.add('hidden');
+            renderStudyView();
+        }
+
+        function exportCurrentDeck(format) {
+            if (!appState.currentDeck) return;
+            const deck = appState.currentDeck;
+            const safeFilename = deck.title.replace(/[^a-zA-Z0-9\u00C0-\u1EF9\s_-]/g, '').trim().replace(/\s+/g, '_') || 'flashcard_deck';
+
+            if (format === 'json') {
+                const exportPayload = {
+                    title: deck.title,
+                    totalCount: deck.cards.length,
+                    createdAt: deck.createdAt,
+                    updatedAt: new Date().toISOString(),
+                    cards: deck.cards
+                };
+                const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json;charset=utf-8' });
+                triggerDownload(blob, `${safeFilename}.json`);
+                showToast('Đã xuất file JSON thành công!', 'success');
+                return;
+            }
+
+            // Chuẩn bị dữ liệu dạng bảng cho Excel / CSV
+            const rows = deck.cards.map(c => ({
+                'STT': c.number,
+                'Câu hỏi': c.questionText,
+                'Phương án A': c.options?.A || '',
+                'Phương án B': c.options?.B || '',
+                'Phương án C': c.options?.C || '',
+                'Phương án D': c.options?.D || '',
+                'Đáp án đúng': c.correctLetter,
+                'Nội dung đáp án': c.correctContent,
+                'Giải thích': c.explanation || ''
+            }));
+
+            const worksheet = XLSX.utils.json_to_sheet(rows);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Flashcards');
+
+            if (format === 'xlsx') {
+                XLSX.writeFile(workbook, `${safeFilename}.xlsx`);
+                showToast('Đã xuất file Excel (.xlsx) thành công!', 'success');
+            } else if (format === 'csv') {
+                const csvOutput = XLSX.utils.sheet_to_csv(worksheet);
+                const blob = new Blob(['\uFEFF' + csvOutput], { type: 'text/csv;charset=utf-8;' });
+                triggerDownload(blob, `${safeFilename}.csv`);
+                showToast('Đã xuất file CSV thành công!', 'success');
+            }
+        }
+
+        function triggerDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function handleImportFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const ext = file.name.split('.').pop().toLowerCase();
+
+            if (ext === 'json') {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = JSON.parse(e.target.result);
+                        if (!data.cards || !Array.isArray(data.cards)) {
+                            throw new Error('Cấu trúc JSON không hợp lệ.');
+                        }
+                        const importedDeck = {
+                            id: 'deck_' + Date.now(),
+                            title: data.title || file.name.replace(/\.json$/i, ''),
+                            cards: data.cards,
+                            totalCount: data.cards.length,
+                            createdAt: data.createdAt || new Date().toISOString(),
+                            updatedAt: new Date().toISOString(),
+                            driveFileId: null
+                        };
+                        loadDeckIntoSession(importedDeck);
+                        saveDeckToLocalStorage(importedDeck);
+                        showToast(`Đã nhập thành công ${importedDeck.cards.length} thẻ từ file JSON!`, 'success');
+                    } catch (err) {
+                        showToast('Lỗi đọc file JSON: ' + err.message, 'error');
+                    }
+                };
+                reader.readAsText(file);
+            } else if (['xlsx', 'xls', 'csv'].includes(ext)) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const workbook = XLSX.read(e.target.result, { type: 'array' });
+                        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                        const jsonRows = XLSX.utils.sheet_to_json(firstSheet);
+                        const cards = jsonRows.map((row, idx) => {
+                            const letter = String(row['Đáp án đúng'] || row['Dap an'] || '').trim().toUpperCase();
+                            const opts = {};
+                            if (row['Phương án A']) opts.A = String(row['Phương án A']);
+                            if (row['Phương án B']) opts.B = String(row['Phương án B']);
+                            if (row['Phương án C']) opts.C = String(row['Phương án C']);
+                            if (row['Phương án D']) opts.D = String(row['Phương án D']);
+                            return {
+                                id: `imp_${idx}_${Date.now()}`,
+                                number: parseInt(row['STT'] || (idx + 1), 10),
+                                questionText: String(row['Câu hỏi'] || row['Cau hoi'] || `Câu ${idx + 1}`),
+                                options: opts,
+                                correctLetter: letter,
+                                correctContent: String(row['Nội dung đáp án'] || opts[letter] || ''),
+                                explanation: String(row['Giải thích'] || row['Giai thich'] || ''),
+                                status: 'unseen'
+                            };
+                        });
+                        if (cards.length === 0) throw new Error('File không có dữ liệu.');
+                        const importedDeck = {
+                            id: 'deck_' + Date.now(),
+                            title: file.name.replace(/\.(xlsx|xls|csv)$/i, ''),
+                            cards: cards,
+                            totalCount: cards.length,
+                            createdAt: new Date().toISOString(),
+                            updatedAt: new Date().toISOString(),
+                            driveFileId: null
+                        };
+                        loadDeckIntoSession(importedDeck);
+                        saveDeckToLocalStorage(importedDeck);
+                        showToast(`Đã nhập ${cards.length} thẻ từ file ${ext.toUpperCase()}!`, 'success');
+                    } catch (err) {
+                        showToast('Lỗi đọc file bảng tính: ' + err.message, 'error');
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+            event.target.value = '';
+        }
+
+        /* ==========================================================================
+           6. LƯU TRỮ CỤC BỘ (LOCAL STORAGE) & THƯ VIỆN
+           ========================================================================== */
+        function loadSavedDecksFromStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_DECKS);
+                appState.savedDecks = raw ? JSON.parse(raw) : [];
+
+                const activeRaw = localStorage.getItem(STORAGE_KEY_ACTIVE);
+                if (activeRaw) {
+                    const activeData = JSON.parse(activeRaw);
+                    if (activeData && activeData.cards && activeData.cards.length > 0) {
+                        appState.currentDeck = activeData;
+                        appState.studyQueue = activeData.cards.map((_, i) => i);
+                        document.getElementById('deck-title-input').value = activeData.title;
+                    }
+                }
+            } catch (e) {
+                console.error('Lỗi đọc LocalStorage:', e);
+            }
+            updateGlobalBadges();
+            renderLibraryLists();
+        }
+
+        function saveDeckToLocalStorage(deck) {
+            try {
+                const idx = appState.savedDecks.findIndex(d => d.id === deck.id);
+                if (idx >= 0) {
+                    appState.savedDecks[idx] = deck;
+                } else {
+                    appState.savedDecks.unshift(deck);
+                }
+                localStorage.setItem(STORAGE_KEY_DECKS, JSON.stringify(appState.savedDecks));
+                localStorage.setItem(STORAGE_KEY_ACTIVE, JSON.stringify(deck));
+                renderLibraryLists();
+            } catch (e) {
+                showToast('Không thể lưu vào bộ nhớ trình duyệt (có thể đầy dung lượng).', 'error');
+            }
+        }
+
+        function loadDeckIntoSession(deck) {
+            appState.currentDeck = deck;
+            appState.studyMissedOnly = false;
+            appState.studyQueue = deck.cards.map((_, idx) => idx);
+            appState.currentIndex = 0;
+            appState.isFlipped = false;
+            document.getElementById('deck-title-input').value = deck.title;
+            localStorage.setItem(STORAGE_KEY_ACTIVE, JSON.stringify(deck));
+            updateGlobalBadges();
+            renderStudyView();
+            switchTab('study');
+        }
+
+        function renderLibraryLists() {
+            const keyword = (document.getElementById('library-search-input').value || '').toLowerCase().trim();
+
+            // 1. Render danh sách Local
+            const localContainer = document.getElementById('local-decks-container');
+            const filteredLocal = appState.savedDecks.filter(d => d.title.toLowerCase().includes(keyword));
+            document.getElementById('local-deck-count').textContent = `${filteredLocal.length} bộ đề`;
+
+            if (filteredLocal.length === 0) {
+                localContainer.innerHTML = `<div class="col-span-full text-center py-8 text-xs text-slate-400">Chưa có bộ Flashcard nào lưu trên trình duyệt này.</div>`;
+            } else {
+                localContainer.innerHTML = filteredLocal.map(deck => {
+                    const known = deck.cards.filter(c => c.status === 'known').length;
+                    const dateStr = new Date(deck.updatedAt).toLocaleDateString('vi-VN');
+                    return `
+                        <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:shadow-md transition-all flex flex-col justify-between gap-3">
+                            <div>
+                                <div class="flex items-start justify-between gap-2">
+                                    <h4 class="font-bold text-slate-900 text-sm line-clamp-2">${escapeHtml(deck.title)}</h4>
+                                    ${deck.driveFileId ? '<span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold"><i class="fa-brands fa-google-drive"></i> Đã đồng bộ</span>' : ''}
+                                </div>
+                                <div class="text-xs text-slate-500 mt-1.5 flex items-center gap-3">
+                                    <span><i class="fa-solid fa-layer-group mr-1"></i> ${deck.cards.length} câu</span>
+                                    <span><i class="fa-solid fa-check-circle text-emerald-600 mr-1"></i> Nhớ: ${known}/${deck.cards.length}</span>
+                                    <span><i class="fa-regular fa-clock mr-1"></i> ${dateStr}</span>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70">
+                                <button onclick="openLocalDeck('${deck.id}')" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold">
+                                    Học ngay
+                                </button>
+                                <button onclick="promptRenameLocalDeck('${deck.id}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold" title="Đổi tên">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button onclick="downloadLocalDeckJson('${deck.id}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold" title="Tải về máy">
+                                    <i class="fa-solid fa-download"></i>
+                                </button>
+                                <button onclick="confirmDeleteLocalDeck('${deck.id}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 text-xs font-semibold ml-auto" title="Xóa">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // 2. Render danh sách Google Drive
+            const driveContainer = document.getElementById('drive-decks-container');
+            if (!appState.drive.isConnected) {
+                driveContainer.innerHTML = `
+                    <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2.5">
+                        <p class="text-xs sm:text-sm text-slate-600">Bạn chưa kết nối Google Drive. Kết nối OAuth 2.0 để lưu trữ đám mây, đồng bộ đa thiết bị và quản lý thư viện bộ đề.</p>
+                        <button onclick="openDriveModal()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center gap-2">
+                            <i class="fa-brands fa-google-drive"></i>
+                            <span>KẾT NỐI GOOGLE DRIVE</span>
+                        </button>
+                    </div>
+                `;
+            } else {
+                const filteredDrive = appState.drive.files.filter(f => f.name.toLowerCase().includes(keyword));
+                if (filteredDrive.length === 0) {
+                    driveContainer.innerHTML = `<div class="text-center py-6 text-xs text-slate-500">Không tìm thấy bộ Flashcard nào trên Google Drive (thư mục MedFlash_Library).</div>`;
+                } else {
+                    driveContainer.innerHTML = filteredDrive.map(file => {
+                        const modDate = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('vi-VN') : '';
+                        return `
+                            <div class="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <div class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                                        <i class="fa-solid fa-file-code text-emerald-600"></i>
+                                        <span>${escapeHtml(file.name.replace(/\.json$/i, ''))}</span>
+                                    </div>
+                                    <div class="text-xs text-slate-500 mt-1">Cập nhật trên Drive: ${modDate}</div>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button onclick="openDeckFromGoogleDrive('${file.id}')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                                        Mở học
+                                    </button>
+                                    <button onclick="promptRenameDriveFile('${file.id}', '${escapeHtml(file.name.replace(/\.json$/i, ''))}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold" title="Đổi tên trên Drive">
+                                        <i class="fa-solid fa-pen"></i>
+                                    </button>
+                                    <button onclick="downloadDriveFileToDevice('${file.id}', '${escapeHtml(file.name)}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold" title="Tải về thiết bị">
+                                        <i class="fa-solid fa-download"></i>
+                                    </button>
+                                    <button onclick="confirmDeleteDriveFile('${file.id}', '${escapeHtml(file.name)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 text-xs font-semibold" title="Xóa trên Drive">
+                                        <i class="fa-solid fa-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+
+        function openLocalDeck(deckId) {
+            const found = appState.savedDecks.find(d => d.id === deckId);
+            if (found) loadDeckIntoSession(found);
+        }
+
+        function promptRenameLocalDeck(deckId) {
+            const deck = appState.savedDecks.find(d => d.id === deckId);
+            if (!deck) return;
+            openRenameModal(deck.title, (newName) => {
+                deck.title = newName;
+                deck.updatedAt = new Date().toISOString();
+                saveDeckToLocalStorage(deck);
+                if (appState.currentDeck && appState.currentDeck.id === deckId) {
+                    appState.currentDeck.title = newName;
+                    renderStudyView();
+                }
+                showToast('Đã đổi tên bộ Flashcard!', 'success');
+            });
+        }
+
+        function downloadLocalDeckJson(deckId) {
+            const deck = appState.savedDecks.find(d => d.id === deckId);
+            if (!deck) return;
+            const safeName = deck.title.replace(/[^a-zA-Z0-9\u00C0-\u1EF9\s_-]/g, '').trim().replace(/\s+/g, '_') || 'flashcard';
+            const blob = new Blob([JSON.stringify(deck, null, 2)], { type: 'application/json;charset=utf-8' });
+            triggerDownload(blob, `${safeName}.json`);
+        }
+
+        function confirmDeleteLocalDeck(deckId) {
+            openConfirmModal(
+                'Xóa bộ Flashcard trên trình duyệt',
+                'Bạn có chắc chắn muốn xóa bộ đề này khỏi bộ nhớ trình duyệt?',
+                () => {
+                    appState.savedDecks = appState.savedDecks.filter(d => d.id !== deckId);
+                    localStorage.setItem(STORAGE_KEY_DECKS, JSON.stringify(appState.savedDecks));
+                    if (appState.currentDeck && appState.currentDeck.id === deckId) {
+                        appState.currentDeck = null;
+                        localStorage.removeItem(STORAGE_KEY_ACTIVE);
+                        updateGlobalBadges();
+                        renderStudyView();
+                    }
+                    renderLibraryLists();
+                    showToast('Đã xóa bộ Flashcard khỏi thiết bị.', 'info');
+                }
+            );
+        }
+
+        /* ==========================================================================
+           7. TÍCH HỢP GOOGLE DRIVE API THỰC TẾ (OAUTH 2.0 - KHÔNG GIẢ LẬP)
+           ========================================================================== */
+        const DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file';
+        const DRIVE_FOLDER_NAME = 'MedFlash_Library';
+
+        function openDriveModal() {
+            document.getElementById('current-origin-display').textContent = window.location.origin;
+            const savedClientId = localStorage.getItem(STORAGE_KEY_CLIENT_ID) || '';
+            document.getElementById('google-client-id-input').value = savedClientId;
+
+            if (appState.drive.isConnected) {
+                document.getElementById('drive-connected-info').classList.remove('hidden');
+            } else {
+                document.getElementById('drive-connected-info').classList.add('hidden');
+            }
+            document.getElementById('modal-drive-connect').classList.remove('hidden');
+        }
+
+        function closeDriveModal() {
+            document.getElementById('modal-drive-connect').classList.add('hidden');
+        }
+
+        function initiateGoogleOAuth() {
+            const clientId = document.getElementById('google-client-id-input').value.trim();
+            if (!clientId) {
+                showToast('Vui lòng nhập Google OAuth 2.0 Client ID hợp lệ.', 'error');
+                return;
+            }
+            if (window.location.protocol === 'file:' || window.location.origin === 'null') {
+                showToast('Google OAuth 2.0 yêu cầu chạy qua máy chủ HTTP/HTTPS (không hỗ trợ file:// trực tiếp). Hãy chạy qua localhost hoặc hosting HTTPS.', 'error');
+                return;
+            }
+            if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+                showToast('Thư viện Google Identity Services chưa tải xong hoặc bị chặn mạng. Vui lòng thử lại.', 'error');
+                return;
+            }
+
+            localStorage.setItem(STORAGE_KEY_CLIENT_ID, clientId);
+
+            try {
+                appState.drive.tokenClient = google.accounts.oauth2.initTokenClient({
+                    client_id: clientId,
+                    scope: DRIVE_SCOPES,
+                    callback: async (tokenResponse) => {
+                        if (tokenResponse.error) {
+                            showToast('Xác thực Google Drive thất bại: ' + tokenResponse.error, 'error');
+                            return;
+                        }
+                        appState.drive.accessToken = tokenResponse.access_token;
+                        appState.drive.isConnected = true;
+                        updateDriveUIState();
+                        closeDriveModal();
+                        showToast('Kết nối Google Drive thành công!', 'success');
+                        await ensureDriveFolderAndLoadFiles();
+                    },
+                });
+                appState.drive.tokenClient.requestAccessToken({ prompt: 'consent' });
+            } catch (err) {
+                showToast('Lỗi khởi tạo OAuth 2.0: ' + err.message, 'error');
+            }
+        }
+
+        function disconnectGoogleDrive() {
+            if (appState.drive.accessToken && typeof google !== 'undefined') {
+                google.accounts.oauth2.revoke(appState.drive.accessToken, () => {});
+            }
+            appState.drive.isConnected = false;
+            appState.drive.accessToken = null;
+            appState.drive.folderId = null;
+            appState.drive.files = [];
+            updateDriveUIState();
+            renderLibraryLists();
+            closeDriveModal();
+            showToast('Đã ngắt kết nối Google Drive.', 'info');
+        }
+
+        function updateDriveUIState() {
+            const dot = document.getElementById('drive-status-dot');
+            const text = document.getElementById('drive-status-text');
+            const libBtn = document.getElementById('lib-drive-btn-label');
+            const refreshBtn = document.getElementById('btn-refresh-drive');
+            const folderBadge = document.getElementById('drive-folder-badge');
+
+            if (appState.drive.isConnected) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+                text.textContent = 'Đã kết nối Drive';
+                text.className = 'hidden md:inline text-emerald-700 font-bold';
+                libBtn.textContent = 'Quản lý kết nối Drive';
+                refreshBtn.classList.remove('hidden');
+                folderBadge.textContent = `Thư mục: ${DRIVE_FOLDER_NAME}`;
+                folderBadge.className = 'text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full';
+            } else {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+                text.textContent = 'Chưa kết nối Drive';
+                text.className = 'hidden md:inline text-slate-700';
+                libBtn.textContent = 'Kết nối Google Drive';
+                refreshBtn.classList.add('hidden');
+                folderBadge.textContent = 'Chưa kết nối';
+                folderBadge.className = 'text-xs text-slate-500';
+            }
+        }
+
+        async function driveApiFetch(url, options = {}) {
+            if (!appState.drive.isConnected || !appState.drive.accessToken) {
+                throw new Error('Chưa đăng nhập Google Drive hoặc phiên đã hết hạn.');
+            }
+            const headers = new Headers(options.headers || {});
+            headers.set('Authorization', `Bearer ${appState.drive.accessToken}`);
+            const response = await fetch(url, { ...options, headers });
+            if (response.status === 401) {
+                appState.drive.isConnected = false;
+                updateDriveUIState();
+                throw new Error('Phiên đăng nhập Google Drive đã hết hạn. Vui lòng kết nối lại.');
+            }
+            if (!response.ok) {
+                const errText = await response.text();
+                throw new Error(`Google Drive API lỗi (${response.status}): ${errText}`);
+            }
+            return response;
+        }
+
+        async function ensureDriveFolderAndLoadFiles() {
+            try {
+                // Tìm thư mục MedFlash_Library
+                const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+                const res = await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+                const data = await res.json();
+
+                if (data.files && data.files.length > 0) {
+                    appState.drive.folderId = data.files[0].id;
+                } else {
+                    // Tạo mới thư mục MedFlash_Library
+                    const createRes = await driveApiFetch('https://www.googleapis.com/drive/v3/files', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: DRIVE_FOLDER_NAME,
+                            mimeType: 'application/vnd.google-apps.folder'
+                        })
+                    });
+                    const folderData = await createRes.json();
+                    appState.drive.folderId = folderData.id;
+                }
+                await refreshDriveLibrary();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        async function refreshDriveLibrary() {
+            if (!appState.drive.isConnected || !appState.drive.folderId) return;
+            try {
+                const q = encodeURIComponent(`'${appState.drive.folderId}' in parents and mimeType='application/json' and trashed=false`);
+                const res = await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,size)`);
+                const data = await res.json();
+                appState.drive.files = data.files || [];
+                renderLibraryLists();
+            } catch (err) {
+                showToast('Không thể tải danh sách từ Drive: ' + err.message, 'error');
+            }
+        }
+
+        function openSaveDriveActionModal() {
+            if (!appState.currentDeck) return;
+            if (!appState.drive.isConnected) {
+                showToast('Bạn cần kết nối Google Drive trước khi lưu.', 'warning');
+                openDriveModal();
+                return;
+            }
+            const deck = appState.currentDeck;
+            document.getElementById('save-drive-filename').value = deck.title;
+            document.getElementById('save-drive-qcount').textContent = `${deck.cards.length} câu hỏi`;
+
+            const updateBtn = document.getElementById('btn-drive-update-existing');
+            const noteEl = document.getElementById('save-drive-existing-note');
+            if (deck.driveFileId) {
+                updateBtn.classList.remove('hidden');
+                noteEl.textContent = 'Bộ đề này đã liên kết với một tệp trên Drive. Bạn có thể cập nhật đè hoặc lưu thành bản mới.';
+                noteEl.classList.remove('hidden');
+            } else {
+                updateBtn.classList.add('hidden');
+                noteEl.classList.add('hidden');
+            }
+            document.getElementById('modal-save-drive').classList.remove('hidden');
+        }
+
+        async function saveDeckToGoogleDrive(isUpdateExisting) {
+            if (!appState.currentDeck || !appState.drive.isConnected) return;
+            const customTitle = document.getElementById('save-drive-filename').value.trim() || appState.currentDeck.title;
+            appState.currentDeck.title = customTitle;
+            appState.currentDeck.updatedAt = new Date().toISOString();
+
+            const payload = {
+                title: customTitle,
+                totalCount: appState.currentDeck.cards.length,
+                createdAt: appState.currentDeck.createdAt,
+                updatedAt: appState.currentDeck.updatedAt,
+                cards: appState.currentDeck.cards
+            };
+
+            const fileContent = JSON.stringify(payload, null, 2);
+            const fileName = `${customTitle}.json`;
+
+            try {
+                if (isUpdateExisting && appState.currentDeck.driveFileId) {
+                    // Cập nhật nội dung file hiện có (PATCH media)
+                    await driveApiFetch(`https://www.googleapis.com/upload/drive/v3/files/${appState.currentDeck.driveFileId}?uploadType=media`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: fileContent
+                    });
+                    // Cập nhật tên file nếu có thay đổi
+                    await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${appState.currentDeck.driveFileId}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: fileName })
+                    });
+                    showToast('Đã cập nhật phiên bản mới lên Google Drive!', 'success');
+                } else {
+                    // Tạo file mới bằng multipart upload
+                    const boundary = '-------medflash_multipart_boundary_987654';
+                    const metadata = {
+                        name: fileName,
+                        mimeType: 'application/json',
+                        parents: [appState.drive.folderId]
+                    };
+                    const multipartBody =
+                        `--${boundary}\r\n` +
+                        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+                        `${JSON.stringify(metadata)}\r\n` +
+                        `--${boundary}\r\n` +
+                        `Content-Type: application/json\r\n\r\n` +
+                        `${fileContent}\r\n` +
+                        `--${boundary}--`;
+
+                    const res = await driveApiFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                        method: 'POST',
+                        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+                        body: multipartBody
+                    });
+                    const createdFile = await res.json();
+                    appState.currentDeck.driveFileId = createdFile.id;
+                    showToast('Đã lưu bộ Flashcard mới lên Google Drive!', 'success');
+                }
+
+                saveDeckToLocalStorage(appState.currentDeck);
+                document.getElementById('modal-save-drive').classList.add('hidden');
+                await refreshDriveLibrary();
+            } catch (err) {
+                showToast('Lưu lên Google Drive thất bại: ' + err.message, 'error');
+            }
+        }
+
+        async function openDeckFromGoogleDrive(fileId) {
+            try {
+                showToast('Đang tải bộ Flashcard từ Google Drive...', 'info');
+                const res = await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
+                const data = await res.json();
+                if (!data.cards || !Array.isArray(data.cards)) {
+                    throw new Error('Dữ liệu trên Drive không đúng định dạng Flashcard.');
+                }
+                const deck = {
+                    id: 'drive_' + fileId,
+                    title: data.title || 'Bộ đề từ Google Drive',
+                    cards: data.cards,
+                    totalCount: data.cards.length,
+                    createdAt: data.createdAt || new Date().toISOString(),
+                    updatedAt: data.updatedAt || new Date().toISOString(),
+                    driveFileId: fileId
+                };
+                loadDeckIntoSession(deck);
+                saveDeckToLocalStorage(deck);
+                showToast(`Đã mở "${deck.title}" (${deck.cards.length} câu)!`, 'success');
+            } catch (err) {
+                showToast('Lỗi mở file từ Drive: ' + err.message, 'error');
+            }
+        }
+
+        function promptRenameDriveFile(fileId, currentName) {
+            openRenameModal(currentName, async (newName) => {
+                try {
+                    await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: `${newName}.json` })
+                    });
+                    showToast('Đã đổi tên tệp trên Google Drive!', 'success');
+                    await refreshDriveLibrary();
+                } catch (err) {
+                    showToast('Lỗi đổi tên trên Drive: ' + err.message, 'error');
+                }
+            });
+        }
+
+        async function downloadDriveFileToDevice(fileId, fileName) {
+            try {
+                const res = await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
+                const text = await res.text();
+                const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+                triggerDownload(blob, fileName);
+                showToast('Đã tải bộ đề về thiết bị!', 'success');
+            } catch (err) {
+                showToast('Lỗi tải tệp: ' + err.message, 'error');
+            }
+        }
+
+        function confirmDeleteDriveFile(fileId, fileName) {
+            openConfirmModal(
+                'Xóa tệp trên Google Drive',
+                `Bạn có chắc chắn muốn xóa vĩnh viễn "${fileName}" khỏi Google Drive của mình không?`,
+                async () => {
+                    try {
+                        await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+                            method: 'DELETE'
+                        });
+                        if (appState.currentDeck && appState.currentDeck.driveFileId === fileId) {
+                            appState.currentDeck.driveFileId = null;
+                            saveDeckToLocalStorage(appState.currentDeck);
+                        }
+                        showToast('Đã xóa bộ Flashcard khỏi Google Drive.', 'info');
+                        await refreshDriveLibrary();
+                    } catch (err) {
+                        showToast('Lỗi xóa tệp trên Drive: ' + err.message, 'error');
+                    }
+                }
+            );
+        }
+
+        /* ==========================================================================
+           8. TIỆN ÍCH GIAO DIỆN & DỮ LIỆU MẪU Y KHOA
+           ========================================================================== */
+        function switchTab(tabName) {
+            ['input', 'study', 'library'].forEach(t => {
+                document.getElementById(`view-${t}`).classList.add('hidden');
+                const btn = document.getElementById(`tab-btn-${t}`);
+                btn.className = 'tab-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
+            });
+
+            document.getElementById(`view-${tabName}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`tab-btn-${tabName}`);
+            activeBtn.className = 'tab-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-600 shadow-sm flex items-center gap-1.5';
+
+            if (tabName === 'study') renderStudyView();
+            if (tabName === 'library') renderLibraryLists();
+        }
+
+        function updateGlobalBadges() {
+            const count = appState.currentDeck ? appState.currentDeck.cards.length : 0;
+            document.getElementById('badge-card-count').textContent = count;
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const styles = {
+                success: 'bg-emerald-900 text-white border-emerald-700',
+                error: 'bg-rose-900 text-white border-rose-700',
+                warning: 'bg-amber-900 text-white border-amber-700',
+                info: 'bg-slate-900 text-white border-slate-700'
+            };
+            const icons = {
+                success: 'fa-circle-check text-emerald-400',
+                error: 'fa-circle-xmark text-rose-400',
+                warning: 'fa-triangle-exclamation text-amber-400',
+                info: 'fa-circle-info text-brand-400'
+            };
+            toast.className = `pointer-events-auto p-3.5 rounded-2xl border shadow-xl text-xs sm:text-sm font-medium flex items-start gap-2.5 transition-all ${styles[type] || styles.info}`;
+            toast.innerHTML = `
+                <i class="fa-solid ${icons[type] || icons.info} mt-0.5 text-base"></i>
+                <span class="flex-1 leading-snug">${escapeHtml(message)}</span>
+            `;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        let confirmCallback = null;
+        function openConfirmModal(title, message, onAccept) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-message').textContent = message;
+            confirmCallback = onAccept;
+            document.getElementById('modal-confirm').classList.remove('hidden');
+        }
+        function closeConfirmModal() {
+            document.getElementById('modal-confirm').classList.add('hidden');
+            confirmCallback = null;
+        }
+        document.getElementById('confirm-accept-btn').addEventListener('click', () => {
+            if (confirmCallback) confirmCallback();
+            closeConfirmModal();
+        });
+
+        function openRenameModal(currentVal, onSave) {
+            const input = document.getElementById('rename-input');
+            input.value = currentVal;
+            document.getElementById('modal-rename').classList.remove('hidden');
+            input.focus();
+            document.getElementById('rename-save-btn').onclick = () => {
+                const newVal = input.value.trim();
+                if (newVal) {
+                    onSave(newVal);
+                    document.getElementById('modal-rename').classList.add('hidden');
+                }
+            };
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function loadSampleMedicalExam() {
+            document.getElementById('deck-title-input').value = 'Nội Khoa & Giải Phẫu Lâm Sàng - Đề Mẫu';
+            document.getElementById('questions-input').value =
+`Câu 1. Thành phần nào sau đây thuộc hệ thống dẫn truyền tự động của tim và đóng vai trò là nút tạo nhịp chính?
+A. Nút nhĩ thất (Nút Aschoff-Tawara)
+B. Nút xoang nhĩ (Nút Keith-Flack)
+C. Bó His
+D. Mạng lưới Purkinje
+
+Câu 2. Trong nhồi máu cơ tim cấp có ST chênh lên (STEMI), dấu ấn sinh học (biomarker) đặc hiệu nhất để chẩn đoán hoại tử cơ tim là:
+A. CK-MB
+B. Troponin I hoặc Troponin T siêu nhạy (hs-cTn)
+C. Myoglobin
+D. LDH
+
+Câu 3. Dây thần kinh sọ nào chi phối vận động cho phần lớn các cơ nội tại của thanh quản?
+A. Dây thần kinh X (thần kinh thanh quản quặt ngược)
+B. Dây thần kinh IX (thần kinh thiệt hầu)
+C. Dây thần kinh XI (thần kinh phụ)
+D. Dây thần kinh XII (thần kinh hạ thiệt)
+
+Câu 4. Thuốc ức chế men chuyển (ACEi) chống chỉ định tuyệt đối trong trường hợp nào sau đây?
+A. Tăng huyết áp kèm đái tháo đường type 2
+B. Suy tim phân suất tống máu giảm (HFrEF)
+C. Phụ nữ có thai hoặc hẹp động mạch thận hai bên
+D. Bệnh thận mạn có albumin niệu vi thể`;
+
+            document.getElementById('answers-input').value =
+`1. B - Giải thích: Nút xoang nhĩ nằm ở thành sau trên tâm nhĩ phải, phát xung động với tần số 60–100 lần/phút, là chủ nhịp sinh lý của tim.
+2. B - Giải thích: Troponin tim (cTnI/cTnT) có độ nhạy và độ đặc hiệu mô cơ tim rất cao, tăng sau 2–4 giờ và duy trì nhiều ngày.
+3. A
+4. C - Giải thích: ACEi gây quái thai và làm giảm áp lực lọc cầu thận nghiêm trọng ở bệnh nhân hẹp động mạch thận hai bên.`;
+
+            liveCountPreview();
+            showToast('Đã nạp đề mẫu Y khoa! Nhấn "TẠO FLASHCARD" để bắt đầu học.', 'info');
+        }
+
+        // Khởi chạy ứng dụng khi tải trang
+        window.addEventListener('DOMContentLoaded', () => {
+            loadSavedDecksFromStorage();
+            liveCountPreview();
+        });
+    </script>
+</body>
+</html>
+```
